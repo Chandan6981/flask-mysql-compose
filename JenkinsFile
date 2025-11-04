@@ -1,0 +1,63 @@
+pipeline {
+  agent any
+
+  environment {
+    IMAGE_NAME = "YOUR_DH_USERNAME/flask-mysql-app"
+    IMAGE_TAG  = "${env.BUILD_NUMBER}"
+    DOCKERHUB_CRED = "dockerhub-creds"
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Build Docker Image') {
+      steps {
+        script {
+          sh "docker build -t ${IMAGE_NAME}:${IMAGE_TAG} ."
+        }
+      }
+    }
+
+    stage('Run Container for Tests') {
+      steps {
+        script {
+          sh "docker run -d --name test-${IMAGE_TAG} -p 5002:5000 ${IMAGE_NAME}:${IMAGE_TAG}"
+          sh "sleep 5"
+          sh "curl -f http://localhost:5002 || (docker logs test-${IMAGE_TAG}; exit 1)"
+        }
+      }
+    }
+
+    stage('Push to Docker Hub') {
+      steps {
+        script {
+          withCredentials([usernamePassword(credentialsId: "${DOCKERHUB_CRED}", usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
+            sh "echo \"${DH_PASS}\" | docker login -u \"${DH_USER}\" --password-stdin"
+            sh "docker push ${IMAGE_NAME}:${IMAGE_TAG}"
+            sh "docker tag ${IMAGE_NAME}:${IMAGE_TAG} ${IMAGE_NAME}:latest"
+            sh "docker push ${IMAGE_NAME}:latest"
+          }
+        }
+      }
+    }
+  }
+
+  post {
+    always {
+      script {
+        sh "docker rm -f test-${IMAGE_TAG} || true"
+        sh "docker image prune -f || true"
+      }
+    }
+    success {
+      echo "✅ Build and push succeeded!"
+    }
+    failure {
+      echo "❌ Build failed. Check logs."
+    }
+  }
+}
